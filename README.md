@@ -14,6 +14,11 @@ Leia primeiro:
 
 **`WINDOWS.md`**
 
+## Instalar no iPhone sem Mac
+
+Siga **`XTOOL.md`**: o GitHub gera o `TVReporterSRT.ipa` e você instala pelo
+Windows (WSL) com `xtool install`.
+
 ## Configuração SRT padrão
 
 - SRT Caller
@@ -40,6 +45,8 @@ No vMix use SRT Listener na porta `6767`.
 - `project.yml` — projeto XcodeGen
 - `.github/workflows/ios-build.yml` — build automático sem assinatura
 - `.github/workflows/ios-archive.yml` — archive assinado para iPhone
+- `.github/workflows/xtool-ipa.yml` — gera o .ipa para instalar com o xtool
+- `Package.swift`, `xtool.yml`, `Support/Info-xtool.plist` — configuração do xtool
 - `scripts/setup-windows.ps1` — ajuda para inicializar o Git no Windows
 
 ## Primeiro objetivo
