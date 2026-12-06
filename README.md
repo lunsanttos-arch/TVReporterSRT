@@ -23,6 +23,17 @@ Leia primeiro:
 
 No vMix use SRT Listener na porta `6767`.
 
+## Funções (iguais ao app Android)
+
+- Tela em paisagem: botão de live à direita, engrenagem no canto, VU meter e
+  retorno flutuante (arrastável) à esquerda
+- 1080p, H.264 + AAC, SRT Caller com host, porta, StreamID, senha e latência
+- Bitrate (2 a 8 Mbps) e 30/60 fps
+- Escolha de câmera (traseiras, frontal, externa) e de entrada de áudio
+- Mute
+- Retorno SRT do vMix (Caller, porta padrão `6777`, latência 200 ms)
+- Configurações salvas no aparelho; aviso se a conexão SRT cair
+
 ## Estrutura
 
 - `TVReporterSRT/` — código Swift/SwiftUI

@@ -1,122 +1,237 @@
+import HaishinKit
 import SwiftUI
 
+/// Tela principal no mesmo layout do Android (paisagem):
+/// engrenagem no canto, botão de live à direita, retorno flutuante e VU meter à esquerda.
 struct ContentView: View {
     @EnvironmentObject private var model: BroadcastViewModel
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showingSettings = false
 
     var body: some View {
-        ZStack {
-            CameraPreview(mixer: model.mixer)
-                .ignoresSafeArea()
+        GeometryReader { geo in
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-            LinearGradient(
-                colors: [.black.opacity(0.55), .clear, .black.opacity(0.72)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
+                HKViewRepresentable(view: model.previewView)
+                    .ignoresSafeArea()
 
-            VStack {
+                // Botão de live + status (centro da direita)
                 HStack {
-                    statusBadge
                     Spacer()
-                    Button {
-                        showingSettings = true
-                    } label: {
-                        Image(systemName: "gearshape.fill")
-                            .font(.title3)
-                            .padding(12)
-                            .background(.ultraThinMaterial, in: Circle())
+                    VStack(spacing: 8) {
+                        Button(action: model.toggleLive) {
+                            Circle()
+                                .fill(model.status.buttonColor)
+                                .frame(width: 78, height: 78)
+                                .overlay(Circle().stroke(.white.opacity(0.25), lineWidth: 1))
+                                .shadow(radius: 6)
+                        }
+                        .disabled(model.isBusy)
+                        .accessibilityLabel(model.isStreaming ? "Encerrar transmissão" : "Entrar ao vivo")
+
+                        Text(model.status.title)
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.6))
                     }
+                    .padding(.trailing, 18)
                 }
 
-                Spacer()
-
-                VStack(spacing: 16) {
-                    Text("\(model.settings.width)p • \(model.settings.fps) fps • \(model.settings.bitrateKbps / 1000) Mbps")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-
-                    HStack(spacing: 18) {
-                        Button(action: model.toggleCamera) {
-                            Image(systemName: "camera.rotate.fill")
-                                .font(.title2)
-                                .frame(width: 54, height: 54)
-                                .background(.ultraThinMaterial, in: Circle())
-                        }
-
+                // Engrenagem (canto superior direito)
+                VStack {
+                    HStack {
+                        Spacer()
                         Button {
-                            model.isLive ? model.stop() : model.start()
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .fill(model.isLive ? Color.red : Color.white)
-                                    .frame(width: 86, height: 86)
-
-                                if model.isLive {
-                                    RoundedRectangle(cornerRadius: 7)
-                                        .fill(.white)
-                                        .frame(width: 30, height: 30)
-                                } else {
-                                    Circle()
-                                        .stroke(.red, lineWidth: 6)
-                                        .frame(width: 68, height: 68)
-                                }
+                            if model.isStreaming || model.isBusy {
+                                model.showToast("Saia do ar antes de alterar as configurações.")
+                            } else {
+                                showingSettings = true
                             }
-                        }
-
-                        Button {
-                            model.muted.toggle()
                         } label: {
-                            Image(systemName: model.muted ? "mic.slash.fill" : "mic.fill")
-                                .font(.title2)
-                                .frame(width: 54, height: 54)
-                                .background(.ultraThinMaterial, in: Circle())
+                            Text("⚙")
+                                .font(.system(size: 24))
+                                .frame(width: 52, height: 52)
+                                .background(Color.black.opacity(0.6), in: Circle())
                         }
+                        .accessibilityLabel("Configurações")
                     }
-
-                    Text(model.isLive ? "TOQUE PARA ENCERRAR" : "ENTRAR AO VIVO")
-                        .font(.headline)
+                    Spacer()
                 }
-                .padding(.bottom, 22)
+                .padding(16)
+
+                // VU meter (canto inferior esquerdo)
+                VStack {
+                    Spacer()
+                    HStack {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("ÁUDIO")
+                                .font(.system(size: 11, weight: .bold))
+                            AudioLevelMeter(level: model.audioLevel)
+                                .frame(height: 42)
+                        }
+                        .padding(12)
+                        .frame(width: 190)
+                        .background(Color.black.opacity(0.6))
+                        Spacer()
+                    }
+                }
+                .padding(.leading, 16)
+                .padding(.bottom, 18)
+
+                // Retorno flutuante (arrastável)
+                if model.settings.returnEnabled {
+                    ReturnPanel(containerSize: geo.size)
+                }
+
+                // Avisos
+                if let toast = model.toast {
+                    VStack {
+                        Spacer()
+                        Text(toast)
+                            .font(.callout)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Color.black.opacity(0.8), in: Capsule())
+                            .padding(.bottom, 24)
+                            .padding(.horizontal, 110)
+                    }
+                    .transition(.opacity)
+                    .onTapGesture { model.toast = nil }
+                }
             }
-            .padding()
         }
         .foregroundStyle(.white)
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .animation(.easeInOut(duration: 0.2), value: model.toast)
         .task {
-            await model.requestPermissionsAndPrepare()
+            await model.prepare()
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            switch phase {
+            case .active:
+                // Tela sempre acesa, como no Android (senão o iPhone bloqueia e a câmera para).
+                UIApplication.shared.isIdleTimerDisabled = true
+                model.updateVideoOrientation()
+                model.startReturnIfEnabled()
+            case .background:
+                UIApplication.shared.isIdleTimerDisabled = false
+                model.stopReturn()
+            default:
+                break
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            model.updateVideoOrientation()
         }
         .sheet(isPresented: $showingSettings) {
-            SettingsView()
+            SettingsView(settings: model.settings)
                 .environmentObject(model)
         }
-        .alert("Falha na transmissão", isPresented: Binding(
-            get: {
-                if case .failed = model.state { return true }
-                return false
-            },
-            set: { _ in }
-        )) {
-            Button("OK") { model.stop() }
-        } message: {
-            if case let .failed(message) = model.state {
-                Text(message)
+    }
+}
+
+/// Janela do retorno: arraste pela barra de cima.
+private struct ReturnPanel: View {
+    @EnvironmentObject private var model: BroadcastViewModel
+    let containerSize: CGSize
+
+    @State private var position: CGPoint = CGPoint(x: 16, y: 16)
+    @State private var dragStart: CGPoint?
+
+    private let size = CGSize(width: 250, height: 160)
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black
+            HKViewRepresentable(view: model.returnPlayer.view)
+
+            HStack {
+                Text("RETORNO")
+                    .font(.system(size: 11, weight: .bold))
+                Spacer()
+                Text(model.returnState)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(returnColor)
             }
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            .background(Color.black.opacity(0.6))
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture()
+                    .onChanged { value in
+                        let start = dragStart ?? position
+                        if dragStart == nil { dragStart = start }
+                        position = clamp(CGPoint(
+                            x: start.x + value.translation.width,
+                            y: start.y + value.translation.height
+                        ))
+                    }
+                    .onEnded { _ in dragStart = nil }
+            )
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.33), lineWidth: 1))
+        .shadow(radius: 10)
+        .position(x: position.x + size.width / 2, y: position.y + size.height / 2)
+        .onChange(of: containerSize) { _, _ in position = clamp(position) }
+    }
+
+    private var returnColor: Color {
+        switch model.returnState {
+        case "RETORNO OK": return Color(red: 129 / 255, green: 199 / 255, blue: 132 / 255)
+        case "ERRO", "SEM SINAL": return Color(red: 239 / 255, green: 83 / 255, blue: 80 / 255)
+        default: return Color(red: 1, green: 204 / 255, blue: 128 / 255)
         }
     }
 
-    private var statusBadge: some View {
-        HStack(spacing: 7) {
-            Circle()
-                .fill(model.isLive ? .red : .green)
-                .frame(width: 8, height: 8)
-            Text(model.state.title)
-                .font(.caption.bold())
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
+    private func clamp(_ point: CGPoint) -> CGPoint {
+        CGPoint(
+            x: min(max(point.x, 0), max(containerSize.width - size.width, 0)),
+            y: min(max(point.y, 0), max(containerSize.height - size.height, 0))
+        )
     }
+}
+
+/// VU meter de 14 barras, mesmas cores e proporções do Android.
+struct AudioLevelMeter: View {
+    let level: Float
+    private let bars = 14
+
+    var body: some View {
+        GeometryReader { geo in
+            let spacing: CGFloat = 6
+            let barWidth = max((geo.size.width - spacing * CGFloat(bars - 1)) / CGFloat(bars), 1)
+            let active = min(max(Int((Float(bars) * level).rounded(.up)), 0), bars)
+            HStack(alignment: .bottom, spacing: spacing) {
+                ForEach(0..<bars, id: \.self) { index in
+                    let ratio = CGFloat(index + 1) / CGFloat(bars)
+                    RoundedRectangle(cornerRadius: 2.5)
+                        .fill(color(index: index, active: active))
+                        .frame(width: barWidth, height: geo.size.height * (0.25 + 0.75 * ratio))
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .bottom)
+        }
+    }
+
+    private func color(index: Int, active: Int) -> Color {
+        if index >= active { return .white.opacity(55 / 255) }
+        if index < 9 { return Color(red: 76 / 255, green: 175 / 255, blue: 80 / 255) }
+        if index < 12 { return Color(red: 1, green: 193 / 255, blue: 7 / 255) }
+        return Color(red: 244 / 255, green: 67 / 255, blue: 54 / 255)
+    }
+}
+
+/// Mostra uma MTHKView (câmera ou retorno) dentro do SwiftUI.
+struct HKViewRepresentable: UIViewRepresentable {
+    let view: MTHKView
+
+    func makeUIView(context: Context) -> MTHKView { view }
+    func updateUIView(_ uiView: MTHKView, context: Context) {}
 }

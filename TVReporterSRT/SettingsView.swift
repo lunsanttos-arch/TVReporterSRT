@@ -1,67 +1,143 @@
 import SwiftUI
 
+/// Configurações com os mesmos campos do app Android. Só grava ao tocar em Salvar.
 struct SettingsView: View {
     @EnvironmentObject private var model: BroadcastViewModel
     @Environment(\.dismiss) private var dismiss
 
+    @State private var draft: StreamSettings
+    @State private var portText: String
+    @State private var returnPortText: String
+    @State private var cameras: [DeviceChoice] = []
+    @State private var microphones: [DeviceChoice] = []
+    @State private var errorMessage: String?
+
+    init(settings: StreamSettings) {
+        _draft = State(initialValue: settings)
+        _portText = State(initialValue: String(settings.port))
+        _returnPortText = State(initialValue: String(settings.returnPort))
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("Destino SRT") {
-                    TextField("IP / Host", text: $model.settings.host)
+                Section("Conexão SRT") {
+                    TextField("Host / IP", text: $draft.host)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-
-                    TextField("Porta", value: $model.settings.port, format: .number)
+                        .keyboardType(.URL)
+                    TextField("Porta", text: $portText)
                         .keyboardType(.numberPad)
-
-                    TextField("Stream ID (opcional)", text: $model.settings.streamID)
+                    TextField("StreamID (opcional)", text: $draft.streamID)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-
-                    SecureField("Senha SRT (opcional)", text: $model.settings.passphrase)
-                }
-
-                Section("Baixa latência") {
-                    Picker("Latência SRT", selection: $model.settings.latencyMs) {
-                        Text("120 ms").tag(120)
-                        Text("200 ms").tag(200)
-                        Text("300 ms").tag(300)
-                        Text("500 ms").tag(500)
-                        Text("1000 ms").tag(1000)
-                    }
-
-                    Picker("Bitrate", selection: $model.settings.bitrateKbps) {
-                        Text("2 Mbps").tag(2_000)
-                        Text("3 Mbps").tag(3_000)
-                        Text("4 Mbps").tag(4_000)
-                        Text("6 Mbps").tag(6_000)
-                        Text("8 Mbps").tag(8_000)
-                    }
-
-                    Picker("FPS", selection: $model.settings.fps) {
-                        Text("30 fps").tag(30)
-                        Text("60 fps").tag(60)
-                    }
-                }
-
-                Section("URL gerada") {
-                    Text(model.settings.srtURL)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
+                    SecureField("Senha SRT (opcional, 10 a 79 caracteres)", text: $draft.passphrase)
                 }
 
                 Section {
-                    Text("Perfil inicial: SRT Caller → vMix Listener. O padrão já está configurado para 192.168.20.53:6767.")
+                    Toggle("Ativar retorno para o repórter", isOn: $draft.returnEnabled)
+                    TextField("IP do retorno", text: $draft.returnHost)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    TextField("Porta", text: $returnPortText)
+                        .keyboardType(.numberPad)
+                } header: {
+                    Text("Retorno SRT")
+                } footer: {
+                    Text("O app conecta como SRT Caller. No vMix, configure a saída de retorno como Listener.")
+                }
+
+                Section("Câmera") {
+                    Picker("Câmera", selection: $draft.cameraID) {
+                        Text("Automática (traseira)").tag(String?.none)
+                        ForEach(cameras) { camera in
+                            Text(camera.label).tag(Optional(camera.id))
+                        }
+                    }
+                }
+
+                Section("Microfone / entrada de áudio") {
+                    Picker("Entrada", selection: $draft.microphoneID) {
+                        Text("Automático do iOS").tag(String?.none)
+                        ForEach(microphones) { mic in
+                            Text(mic.label).tag(Optional(mic.id))
+                        }
+                    }
+                    Button("Atualizar dispositivos") {
+                        refreshDevices()
+                        model.showToast("Dispositivos atualizados.")
+                    }
+                }
+
+                Section("Qualidade") {
+                    Picker("Bitrate", selection: $draft.bitrateMbps) {
+                        ForEach(StreamSettings.bitrateOptions, id: \.self) { Text("\($0) Mbps").tag($0) }
+                    }
+                    Picker("Latência SRT", selection: $draft.latencyMs) {
+                        ForEach(StreamSettings.latencyOptions, id: \.self) { Text("\($0) ms").tag($0) }
+                    }
+                    Picker("FPS", selection: $draft.fps) {
+                        ForEach(StreamSettings.fpsOptions, id: \.self) { Text("\($0) fps").tag($0) }
+                    }
+                    Toggle("Transmitir sem áudio (mute)", isOn: $draft.muted)
+                }
+
+                Section {
+                    Text("Vídeo 1080p (1920×1080), H.264 + AAC, SRT Caller → vMix Listener.")
                         .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Transmissão")
+            .navigationTitle("Configurações")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancelar") { dismiss() }
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("OK") { dismiss() }
+                    Button("Salvar", action: save)
                 }
             }
+            .alert("Confira as configurações", isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(errorMessage ?? "")
+            }
+            .onAppear(perform: refreshDevices)
         }
+    }
+
+    private func refreshDevices() {
+        cameras = Devices.cameras()
+        microphones = Devices.microphones()
+        if let id = draft.cameraID, !cameras.contains(where: { $0.id == id }) {
+            draft.cameraID = nil
+        }
+        if let id = draft.microphoneID, !microphones.contains(where: { $0.id == id }) {
+            draft.microphoneID = nil
+        }
+    }
+
+    private func save() {
+        var result = draft
+        result.host = result.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        result.returnHost = result.returnHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        result.streamID = result.streamID.trimmingCharacters(in: .whitespacesAndNewlines)
+        result.port = Int(portText.trimmingCharacters(in: .whitespaces)) ?? 0
+        result.returnPort = Int(returnPortText.trimmingCharacters(in: .whitespaces)) ?? 0
+        if !result.returnEnabled, !(1...65535).contains(result.returnPort) {
+            result.returnPort = StreamSettings().returnPort
+        }
+
+        if let message = result.validationError {
+            errorMessage = message
+            return
+        }
+        model.saveSettings(result)
+        dismiss()
     }
 }
