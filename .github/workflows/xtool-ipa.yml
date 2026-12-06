@@ -1,0 +1,49 @@
+name: xtool IPA
+
+# Gera o TVReporterSRT.ipa (sem assinatura) com o xtool.
+# Depois é só baixar o .ipa e instalar no iPhone pelo Windows/Linux com:
+#   xtool install TVReporterSRT.ipa
+# (o xtool assina com o seu Apple ID na hora de instalar)
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install xtool
+        run: |
+          brew install xtool-org/tap/xtool
+          xtool --version || true
+
+      - name: Build IPA
+        run: |
+          set -o pipefail
+          xtool dev build --ipa --configuration release 2>&1 | tee xtool-build.log
+          ls -la xtool
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: TVReporterSRT-ipa
+          path: xtool/*.ipa
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xtool-build-log
+          path: xtool-build.log
+          if-no-files-found: ignore
