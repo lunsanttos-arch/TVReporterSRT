@@ -8,3 +8,6 @@ DerivedData/
 Package.resolved
 .env
 secrets/
+.build/
+/xtool/
+*.ipa
