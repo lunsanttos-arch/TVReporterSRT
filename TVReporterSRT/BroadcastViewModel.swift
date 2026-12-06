@@ -1,145 +1,331 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Foundation
 import HaishinKit
 import SRTHaishinKit
 import SwiftUI
+import VideoToolbox
 
 @MainActor
 final class BroadcastViewModel: ObservableObject {
-    enum State: Equatable {
-        case idle
-        case preparing
+    /// Mesmos estados (e textos) do app Android.
+    enum Status: Equatable {
+        case offline
         case connecting
         case live
-        case failed(String)
+        case error
+        case noPermission
 
         var title: String {
             switch self {
-            case .idle: return "PRONTO"
-            case .preparing: return "PREPARANDO"
+            case .offline: return "OFFLINE"
             case .connecting: return "CONECTANDO"
-            case .live: return "NO AR"
-            case .failed: return "ERRO"
+            case .live: return "AO VIVO"
+            case .error: return "ERRO"
+            case .noPermission: return "SEM PERMISSÃO"
+            }
+        }
+
+        var buttonColor: Color {
+            switch self {
+            case .live: return Color(red: 244 / 255, green: 67 / 255, blue: 54 / 255)
+            case .connecting: return Color(red: 1, green: 152 / 255, blue: 0)
+            case .error, .noPermission: return Color(red: 183 / 255, green: 28 / 255, blue: 28 / 255)
+            case .offline: return Color(red: 110 / 255, green: 35 / 255, blue: 35 / 255)
             }
         }
     }
 
-    @Published var settings = StreamSettings()
-    @Published private(set) var state: State = .idle
-    @Published var usingFrontCamera = false
-    @Published var muted = false
+    @Published private(set) var settings = StreamSettings.load()
+    @Published private(set) var status: Status = .offline
+    @Published private(set) var audioLevel: Float = 0
+    @Published private(set) var returnState = "CONECTANDO"
+    @Published var toast: String?
 
     let mixer = MediaMixer()
+    let returnPlayer = ReturnSrtPlayer()
+    let previewView: MTHKView = {
+        let view = MTHKView(frame: .zero)
+        view.videoGravity = .resizeAspectFill
+        return view
+    }()
+
+    var isStreaming: Bool { status == .live }
+    var isBusy: Bool { status == .connecting }
 
     private var connection: SRTConnection?
     private var stream: SRTStream?
+    private var healthTask: Task<Void, Never>?
+    private var prepareTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
     private var isPrepared = false
+    private var attachedCameraID: String?
+    private lazy var audioTap = AudioLevelTap { [weak self] level in
+        Task { @MainActor in self?.audioLevel = level }
+    }
 
-    var isLive: Bool { state == .live }
+    init() {
+        returnPlayer.onStateChanged = { [weak self] state in
+            self?.returnState = state
+        }
+    }
 
-    func requestPermissionsAndPrepare() async {
+    // MARK: Preparação (permissões, câmera, microfone)
+
+    func prepare() async {
+        if let prepareTask {
+            await prepareTask.value
+            return
+        }
         guard !isPrepared else { return }
-        state = .preparing
+        let task = Task { await doPrepare() }
+        prepareTask = task
+        await task.value
+        prepareTask = nil
+    }
 
+    private func doPrepare() async {
         let camera = await AVCaptureDevice.requestAccess(for: .video)
         let mic = await AVCaptureDevice.requestAccess(for: .audio)
-
         guard camera, mic else {
-            state = .failed("Permita acesso à câmera e ao microfone nos Ajustes do iPhone.")
+            status = .noPermission
+            showToast("Câmera e microfone são necessários para transmitir. Libere nos Ajustes do iPhone.")
             return
         }
 
+        Devices.configureAudioSession()
         do {
-            try await attachDevices()
+            await mixer.setSessionPreset(.hd1920x1080)
+            try await attachCamera()
+            try await mixer.attachAudio(AVCaptureDevice.default(for: .audio))
+            Devices.applyMicrophone(id: settings.microphoneID)
+            await applyMute()
+            await applyFrameRate()
+            updateVideoOrientation()
+
+            // Sem isto o HaishinKit não entrega imagem para a tela nem para o SRT.
+            await mixer.startRunning()
+            await mixer.addOutput(previewView)
+            await mixer.addOutput(audioTap)
+
             isPrepared = true
-            state = .idle
+            status = .offline
         } catch {
-            state = .failed(error.localizedDescription)
+            status = .error
+            showToast("Erro ao preparar câmera/áudio: \(error.localizedDescription)")
         }
     }
 
-    private func attachDevices() async throws {
-        let position: AVCaptureDevice.Position = usingFrontCamera ? .front : .back
-        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position) else {
+    private func attachCamera() async throws {
+        guard let device = Devices.camera(id: settings.cameraID) else {
             throw NSError(domain: "TVReporterSRT", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Não foi possível abrir a câmera."
+                NSLocalizedDescriptionKey: "Nenhuma câmera disponível."
             ])
         }
-
-        guard let microphone = AVCaptureDevice.default(for: .audio) else {
-            throw NSError(domain: "TVReporterSRT", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "Não foi possível abrir o microfone."
-            ])
+        let mirrored = device.position == .front
+        try await mixer.attachVideo(device) { unit in
+            unit.isVideoMirrored = mirrored
         }
-
-        try await mixer.attachVideo(camera)
-        try await mixer.attachAudio(microphone)
+        attachedCameraID = device.uniqueID
     }
 
-    func start() {
-        guard !isLive else { return }
+    private func applyMute() async {
+        var audio = await mixer.audioMixerSettings
+        audio.isMuted = settings.muted
+        await mixer.setAudioMixerSettings(audio)
+    }
+
+    private func applyFrameRate() async {
+        do {
+            try await mixer.setFrameRate(Float64(settings.fps))
+        } catch {
+            if settings.fps != 30 {
+                try? await mixer.setFrameRate(30)
+                showToast("Esta câmera não suporta \(settings.fps) fps. Usando 30 fps.")
+            }
+        }
+    }
+
+    /// O vídeo sai deitado (16:9) e acompanha o lado em que o iPhone está virado.
+    func updateVideoOrientation() {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let orientation: AVCaptureVideoOrientation
+        switch scene?.interfaceOrientation {
+        case .landscapeLeft: orientation = .landscapeLeft
+        default: orientation = .landscapeRight
+        }
+        Task { await mixer.setVideoOrientation(orientation) }
+    }
+
+    // MARK: Configurações
+
+    func saveSettings(_ newSettings: StreamSettings) {
+        let old = settings
+        settings = newSettings
+        newSettings.save()
+
+        guard isPrepared else { return }
+        Task {
+            do {
+                if newSettings.cameraID != old.cameraID || Devices.camera(id: newSettings.cameraID)?.uniqueID != attachedCameraID {
+                    try await attachCamera()
+                }
+                Devices.applyMicrophone(id: newSettings.microphoneID)
+                await applyMute()
+                if newSettings.fps != old.fps {
+                    await applyFrameRate()
+                }
+            } catch {
+                showToast("Erro ao aplicar configuração: \(error.localizedDescription)")
+            }
+        }
+        restartReturn()
+    }
+
+    // MARK: Transmissão
+
+    func toggleLive() {
+        isStreaming ? stopLive() : startLive()
+    }
+
+    func startLive() {
+        guard !isStreaming, !isBusy else { return }
+        if let message = settings.validationError {
+            showToast("\(message) Corrija nas configurações.")
+            return
+        }
+        status = .connecting
 
         Task {
             if !isPrepared {
-                await requestPermissionsAndPrepare()
+                await prepare()
                 guard isPrepared else { return }
+                status = .connecting
             }
 
-            state = .connecting
-
+            let settings = self.settings
             let connection = SRTConnection()
             let stream = SRTStream(connection: connection)
             self.connection = connection
             self.stream = stream
 
-            await mixer.addOutput(stream)
-
             do {
-                // V1: conexão direta SRT Caller -> vMix Listener.
-                // Os parâmetros de latência/streamid/passphrase são enviados pela URL.
-                guard let srtURL = URL(string: settings.srtURL) else {
-                    throw NSError(domain: "TVReporterSRT", code: 3, userInfo: [
-                        NSLocalizedDescriptionKey: "A URL SRT configurada é inválida."
-                    ])
+                try await connection.setSocketOption(SRTSocketOption(name: .latency, value: settings.latencyMs))
+                let streamID = settings.streamID.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !streamID.isEmpty {
+                    try await connection.setSocketOption(SRTSocketOption(name: .streamid, value: streamID))
+                }
+                if !settings.passphrase.isEmpty {
+                    try await connection.setSocketOption(SRTSocketOption(name: .passphrase, value: settings.passphrase))
+                    try await connection.setSocketOption(SRTSocketOption(name: .pbkeylen, value: 16))
                 }
 
-                try await connection.connect(srtURL)
+                try await stream.setVideoSettings(VideoCodecSettings(
+                    videoSize: CGSize(width: StreamSettings.width, height: StreamSettings.height),
+                    bitRate: settings.bitrateMbps * 1_000_000,
+                    profileLevel: kVTProfileLevel_H264_High_AutoLevel as String,
+                    maxKeyFrameIntervalDuration: 2,
+                    expectedFrameRate: Double(settings.fps)
+                ))
+                try await stream.setAudioSettings(AudioCodecSettings(bitRate: 128_000))
+                await stream.setExpectedMedias([.video, .audio])
+                await mixer.addOutput(stream)
+
+                guard let url = SRTAddress.callerURL(host: settings.host, port: settings.port) else {
+                    throw SRTAddress.Failure.invalidAddress
+                }
+                try await connection.connect(url)
+                guard await connection.connected else { throw SRTAddress.Failure.notConnected }
                 await stream.publish()
-                state = .live
+
+                status = .live
+                watchConnection(connection)
             } catch {
-                state = .failed(error.localizedDescription)
                 await cleanup()
+                status = .error
+                showToast("Falha SRT: \(Self.describe(error, host: settings.host, port: settings.port))")
             }
         }
     }
 
-    func stop() {
+    func stopLive(finalStatus: Status = .offline) {
+        healthTask?.cancel()
+        healthTask = nil
+        status = .connecting
         Task {
             await cleanup()
-            state = .idle
+            status = finalStatus
         }
     }
 
-    func toggleCamera() {
-        Task {
-            usingFrontCamera.toggle()
-            do {
-                try await attachDevices()
-            } catch {
-                state = .failed(error.localizedDescription)
+    /// Detecta queda da conexão SRT durante a live (antes ficava "NO AR" sem enviar nada).
+    private func watchConnection(_ connection: SRTConnection) {
+        healthTask?.cancel()
+        healthTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, isStreaming else { return }
+                if !(await connection.connected) {
+                    showToast("A conexão SRT caiu.")
+                    stopLive(finalStatus: .error)
+                    return
+                }
             }
         }
     }
 
     private func cleanup() async {
         if let stream {
-            await stream.close()
             await mixer.removeOutput(stream)
+            await stream.close()
         }
         if let connection {
             await connection.close()
         }
-        self.stream = nil
-        self.connection = nil
+        stream = nil
+        connection = nil
+    }
+
+    private static func describe(_ error: Error, host: String, port: Int) -> String {
+        if case SRTConnection.Error.failedToConnect(let reason) = error {
+            return "o vMix recusou a conexão (\(reason)). Confira a senha e o Stream ID."
+        }
+        if let failure = error as? SRTAddress.Failure, failure == .invalidAddress {
+            return failure.localizedDescription
+        }
+        if error is SRTConnection.Error || error is SRTAddress.Failure {
+            return "não conectou em \(host):\(port). Confira o IP, a porta e se o vMix está em SRT Listener."
+        }
+        return error.localizedDescription
+    }
+
+    // MARK: Retorno
+
+    func startReturnIfEnabled() {
+        guard settings.returnEnabled, settings.validationError == nil else {
+            returnPlayer.stop()
+            return
+        }
+        returnPlayer.play(host: settings.returnHost, port: settings.returnPort)
+    }
+
+    func stopReturn() {
+        returnPlayer.stop()
+    }
+
+    private func restartReturn() {
+        returnPlayer.stop()
+        startReturnIfEnabled()
+    }
+
+    // MARK: Avisos
+
+    func showToast(_ message: String) {
+        toast = message
+        toastTask?.cancel()
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            toast = nil
+        }
     }
 }
