@@ -14,10 +14,22 @@ final class ReturnSrtPlayer {
 
     var onStateChanged: ((String) -> Void)?
 
-    private let audioPlayer = AudioPlayer(audioEngine: AVAudioEngine())
+    private let audioEngine: AVAudioEngine
+    private let audioPlayer: AudioPlayer
     private var connection: SRTConnection?
     private var stream: SRTStream?
     private var task: Task<Void, Never>?
+
+    init() {
+        let engine = AVAudioEngine()
+        audioEngine = engine
+        audioPlayer = AudioPlayer(audioEngine: engine)
+    }
+
+    /// Volume do áudio do retorno (0 = mudo, 1 = normal).
+    func setVolume(_ volume: Float) {
+        audioEngine.mainMixerNode.outputVolume = min(max(volume, 0), 1)
+    }
 
     func play(host: String, port: Int, latencyMs: Int = StreamSettings.returnLatencyMs) {
         stop()

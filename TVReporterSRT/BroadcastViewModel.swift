@@ -39,6 +39,7 @@ final class BroadcastViewModel: ObservableObject {
     @Published private(set) var status: Status = .offline
     @Published private(set) var audioLevel: Float = 0
     @Published private(set) var returnState = "CONECTANDO"
+    @Published private(set) var headphonesConnected = Devices.headphonesConnected
     @Published var toast: String?
 
     let mixer = MediaMixer()
@@ -92,7 +93,13 @@ final class BroadcastViewModel: ObservableObject {
             return
         }
 
+        // O app cuida da sessão de áudio; senão a câmera reconfigura e o retorno
+        // pode sair no lugar errado.
+        await mixer.configuration { session in
+            session.automaticallyConfiguresApplicationAudioSession = false
+        }
         Devices.configureAudioSession()
+        applyReturnAudio()
         do {
             await mixer.setSessionPreset(.hd1920x1080)
             try await attachCamera()
@@ -170,6 +177,7 @@ final class BroadcastViewModel: ObservableObject {
                     try await attachCamera()
                 }
                 Devices.applyMicrophone(id: newSettings.microphoneID)
+                applyReturnAudio()
                 await applyMute()
                 if newSettings.fps != old.fps {
                     await applyFrameRate()
@@ -306,6 +314,30 @@ final class BroadcastViewModel: ObservableObject {
             return
         }
         returnPlayer.play(host: settings.returnHost, port: settings.returnPort)
+        applyReturnAudio()
+    }
+
+    /// Liga/desliga o som do retorno conforme a saída escolhida e se há fone conectado.
+    func applyReturnAudio() {
+        headphonesConnected = Devices.headphonesConnected
+        Devices.applyOutputRoute(settings.returnAudioOutput)
+        let audible: Bool
+        switch settings.returnAudioOutput {
+        case .headphonesOnly: audible = headphonesConnected
+        case .automatic: audible = true
+        case .off: audible = false
+        }
+        returnPlayer.setVolume(audible ? Float(settings.returnVolume) / 100 : 0)
+    }
+
+    /// Botão rápido no painel do retorno: FONE → AUTO → MUDO (funciona durante a live).
+    func cycleReturnAudioOutput() {
+        var updated = settings
+        updated.returnAudioOutput = updated.returnAudioOutput.next
+        settings = updated
+        updated.save()
+        applyReturnAudio()
+        showToast("Áudio do retorno: \(updated.returnAudioOutput.label)")
     }
 
     func stopReturn() {

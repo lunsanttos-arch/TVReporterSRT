@@ -70,14 +70,35 @@ enum Devices {
         try? session.setPreferredInput(port)
     }
 
+    /// Sessão de áudio controlada pelo app (o HaishinKit não mexe mais nela).
+    /// Bluetooth em A2DP: o retorno sai no fone Bluetooth em boa qualidade e o
+    /// microfone continua sendo o do iPhone/lapela (não o do fone).
     static func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(
             .playAndRecord,
             mode: .videoRecording,
-            options: [.defaultToSpeaker, .allowBluetooth]
+            options: [.allowBluetoothA2DP]
         )
         try? session.setPreferredSampleRate(48_000)
         try? session.setActive(true)
+    }
+
+    private static let headphonePorts: Set<AVAudioSession.Port> = [
+        .headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP, .usbAudio, .lineOut
+    ]
+
+    /// Fone com fio, USB-C/Lightning ou Bluetooth conectado.
+    static var headphonesConnected: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains { headphonePorts.contains($0.portType) }
+    }
+
+    /// No modo automático, sem fone, manda o som para o alto-falante (senão sairia no de ligação).
+    static func applyOutputRoute(_ output: ReturnAudioOutput) {
+        let session = AVAudioSession.sharedInstance()
+        let wantSpeaker = output == .automatic && !headphonesConnected
+        let onSpeaker = session.currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
+        guard wantSpeaker != onSpeaker else { return }
+        try? session.overrideOutputAudioPort(wantSpeaker ? .speaker : .none)
     }
 }

@@ -1,3 +1,4 @@
+import AVFoundation
 import HaishinKit
 import SwiftUI
 
@@ -127,6 +128,14 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
             model.updateVideoOrientation()
         }
+        .onReceive(
+            NotificationCenter.default
+                .publisher(for: AVAudioSession.routeChangeNotification)
+                .receive(on: RunLoop.main)
+        ) { _ in
+            // Fone conectado/desconectado
+            model.applyReturnAudio()
+        }
         .sheet(isPresented: $showingSettings) {
             SettingsView(settings: model.settings)
                 .environmentObject(model)
@@ -153,6 +162,15 @@ private struct ReturnPanel: View {
                 Text("RETORNO")
                     .font(.system(size: 11, weight: .bold))
                 Spacer()
+                Button(action: model.cycleReturnAudioOutput) {
+                    Text(audioButtonTitle)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(noHeadphones ? Color(red: 1, green: 204 / 255, blue: 128 / 255) : .white)
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                        .background(Color.white.opacity(0.2))
+                }
+                .accessibilityLabel("Trocar saída do áudio do retorno")
                 Text(model.returnState)
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(returnColor)
@@ -180,6 +198,14 @@ private struct ReturnPanel: View {
         .shadow(radius: 10)
         .position(x: position.x + size.width / 2, y: position.y + size.height / 2)
         .onChange(of: containerSize) { _, _ in position = clamp(position) }
+    }
+
+    private var noHeadphones: Bool {
+        model.settings.returnAudioOutput == .headphonesOnly && !model.headphonesConnected
+    }
+
+    private var audioButtonTitle: String {
+        noHeadphones ? "🎧 SEM FONE" : model.settings.returnAudioOutput.shortLabel
     }
 
     private var returnColor: Color {
