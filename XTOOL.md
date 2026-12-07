@@ -40,37 +40,40 @@ Escolha **1 (Password)** se você não paga o programa de desenvolvedor da Apple
 Digite e-mail, senha e o código de 2 fatores. (Se preferir, use um Apple ID
 separado só para isso.)
 
-## 4. Ligar o iPhone no Ubuntu (pelo cabo)
+## 4. Ligar o iPhone (pelo iTunes do Windows)
 
-No **PowerShell como administrador** (só a primeira vez instala o programa):
+O iPhone fica conectado no **Windows** e o Ubuntu conversa com ele por uma
+"ponte". (Passar o iPhone direto pro Ubuntu com `usbipd` trava no passo
+`[Connecting]`.)
 
-```powershell
-winget install usbipd
-usbipd list
-```
-
-Ache a linha do **Apple iPhone** e anote o BUSID (ex.: `2-3`). Depois:
-
-```powershell
-usbipd bind --busid 2-3
-usbipd attach --wsl --busid 2-3
-```
-
-O `attach` precisa ser feito de novo toda vez que reconectar o cabo.
-
-No Ubuntu, confira:
+1. Instale o **iTunes** pela Microsoft Store e deixe aberto.
+2. Conecte o iPhone no cabo, desbloqueado. Toque em **Confiar** se ele perguntar
+   e confira se o iconezinho do iPhone aparece no iTunes.
+3. No Ubuntu, crie a ponte (o Windows pergunta se permite alterações: **Sim**):
 
 ```bash
-ideviceinfo -k DeviceName
+WINDL="$(wslpath "$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')")/Downloads"
+cat > "$WINDL/ponte-iphone.ps1" <<'PS'
+$ip = (Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias "vEthernet (WSL*").IPAddress | Select-Object -First 1
+netsh interface portproxy set v4tov4 listenport=27015 listenaddress=$ip connectport=27015 connectaddress=127.0.0.1
+New-NetFirewallRule -DisplayName "WSL iPhone" -Direction Inbound -InterfaceAlias "vEthernet (WSL*" -Action Allow | Out-Null
+Write-Host "Ponte criada em $ip"
+PS
+powershell.exe -NoProfile -Command "Start-Process powershell -Verb RunAs -ArgumentList '-NoExit','-ExecutionPolicy','Bypass','-File','$(wslpath -w "$WINDL/ponte-iphone.ps1")'"
 ```
 
-Se aparecer `Password protected`, desbloqueie o iPhone e rode `idevicepair pair`
-(toque em **Confiar** no iPhone e rode de novo até aparecer SUCCESS).
+4. Teste no Ubuntu:
 
-- Se aparecer o nome do iPhone, está pronto.
-- Se o iPhone perguntar **"Confiar neste computador?"**, toque em **Confiar**.
-- Se disser que não achou o aparelho, abra outra janela do Ubuntu, rode
-  `sudo usbmuxd -f` e deixe aberta.
+```bash
+export USBMUXD_SOCKET_ADDRESS="$(ip route list default | awk '{print $3}'):27015"
+idevice_id -l
+```
+
+Tem que aparecer um código longo (o do iPhone). Se não aparecer, tire e
+coloque o cabo de novo com o iPhone desbloqueado.
+
+> A ponte pode sumir quando o PC reinicia. Se `idevice_id -l` não mostrar nada,
+> rode o item 3 de novo. O `export` precisa ser rodado em toda janela nova do Ubuntu.
 
 ## 5. Baixar o app pronto
 
@@ -101,9 +104,8 @@ Na primeira vez, no iPhone:
 
 ## Problemas comuns
 
-- **`AFCClient.Error.muxError`**: o cabo pelo WSL falhou. Alternativa: instale o
-  iTunes da Microsoft Store e siga
-  [este passo a passo](https://github.com/xtool-org/xtool/issues/19#issuecomment-2898986718).
+- **Trava em `[Connecting]` ou `muxError`**: use a ponte pelo iTunes do passo 4
+  (não o `usbipd`).
 - **Erro de FUSE ao rodar o xtool**: rode `sudo apt install -y libfuse2t64`.
 - **`Executable "zip" is not found`**: rode `sudo apt install -y zip`.
 - **`winget` não encontrado**: o comando foi digitado no Ubuntu; use uma janela de PowerShell (a linha começa com `PS C:\`).
