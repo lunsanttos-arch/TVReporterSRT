@@ -1,3 +1,4 @@
 version: 1
 bundleID: br.tvreporter.srt
 infoPath: Support/Info-xtool.plist
+iconPath: Support/AppIcon.png

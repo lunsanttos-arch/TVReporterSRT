@@ -16,6 +16,7 @@ targets:
     platform: iOS
     sources:
       - TVReporterSRT
+      - Support/Assets.xcassets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: br.tvreporter.srt
@@ -30,6 +31,7 @@ targets:
         INFOPLIST_KEY_UIRequiresFullScreen: "YES"
         INFOPLIST_KEY_UIStatusBarHidden: "YES"
         INFOPLIST_KEY_CFBundleDisplayName: "TV Reporter SRT"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "6.0"
     dependencies:
