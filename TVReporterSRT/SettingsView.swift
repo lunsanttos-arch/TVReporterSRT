@@ -42,10 +42,26 @@ struct SettingsView: View {
                         .keyboardType(.URL)
                     TextField("Porta", text: $returnPortText)
                         .keyboardType(.numberPad)
+                    Picker("Saída do áudio", selection: $draft.returnAudioOutput) {
+                        ForEach(ReturnAudioOutput.allCases) { output in
+                            Text(output.label).tag(output)
+                        }
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Volume do retorno: \(draft.returnVolume)%")
+                        Slider(
+                            value: Binding(
+                                get: { Double(draft.returnVolume) },
+                                set: { draft.returnVolume = Int($0.rounded()) }
+                            ),
+                            in: 0...100,
+                            step: 5
+                        )
+                    }
                 } header: {
                     Text("Retorno SRT")
                 } footer: {
-                    Text("O app conecta como SRT Caller. No vMix, configure a saída de retorno como Listener.")
+                    Text("O app conecta como SRT Caller. No vMix, configure a saída de retorno como Listener. Fone Bluetooth: o retorno sai nele e o microfone continua o do iPhone/lapela.")
                 }
 
                 Section("Câmera") {

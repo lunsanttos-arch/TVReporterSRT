@@ -1,5 +1,35 @@
 import Foundation
 
+/// Onde o áudio do retorno sai. Mesmas opções do app Android.
+enum ReturnAudioOutput: String, Codable, CaseIterable, Identifiable {
+    case headphonesOnly = "fone"
+    case automatic = "auto"
+    case off = "mudo"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .headphonesOnly: return "Só no fone (sem fone, fica mudo)"
+        case .automatic: return "Fone ou alto-falante (automático)"
+        case .off: return "Sem som"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .headphonesOnly: return "🎧 FONE"
+        case .automatic: return "🔊 AUTO"
+        case .off: return "🔇 MUDO"
+        }
+    }
+
+    var next: ReturnAudioOutput {
+        let all = Self.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+}
+
 /// Configurações da transmissão. Mesmos campos e padrões do app Android.
 struct StreamSettings: Codable, Equatable {
     // Conexão SRT (Caller -> vMix Listener)
@@ -22,6 +52,8 @@ struct StreamSettings: Codable, Equatable {
     var returnEnabled: Bool = false
     var returnHost: String = "192.168.20.53"
     var returnPort: Int = 6777
+    var returnAudioOutput: ReturnAudioOutput = .headphonesOnly
+    var returnVolume: Int = 100
 
     static let width = 1920
     static let height = 1080
@@ -49,6 +81,8 @@ struct StreamSettings: Codable, Equatable {
         returnEnabled = try c.decodeIfPresent(Bool.self, forKey: .returnEnabled) ?? d.returnEnabled
         returnHost = try c.decodeIfPresent(String.self, forKey: .returnHost) ?? d.returnHost
         returnPort = try c.decodeIfPresent(Int.self, forKey: .returnPort) ?? d.returnPort
+        returnAudioOutput = (try? c.decodeIfPresent(ReturnAudioOutput.self, forKey: .returnAudioOutput)) ?? d.returnAudioOutput
+        returnVolume = try c.decodeIfPresent(Int.self, forKey: .returnVolume) ?? d.returnVolume
     }
 
     /// Mensagem de erro em português, ou nil se estiver tudo certo.
