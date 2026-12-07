@@ -23,7 +23,7 @@ No Ubuntu:
 
 ```bash
 sudo apt update
-sudo apt install -y usbmuxd libimobiledevice-utils libfuse2t64 unzip
+sudo apt install -y usbmuxd libimobiledevice-utils libfuse2t64 unzip zip
 curl -fL "https://github.com/xtool-org/xtool/releases/latest/download/xtool-$(uname -m).AppImage" -o xtool
 chmod +x xtool
 sudo mv xtool /usr/local/bin/
@@ -64,6 +64,9 @@ No Ubuntu, confira:
 ideviceinfo -k DeviceName
 ```
 
+Se aparecer `Password protected`, desbloqueie o iPhone e rode `idevicepair pair`
+(toque em **Confiar** no iPhone e rode de novo até aparecer SUCCESS).
+
 - Se aparecer o nome do iPhone, está pronto.
 - Se o iPhone perguntar **"Confiar neste computador?"**, toque em **Confiar**.
 - Se disser que não achou o aparelho, abra outra janela do Ubuntu, rode
@@ -75,10 +78,10 @@ ideviceinfo -k DeviceName
 2. Clique na execução mais recente com ✅.
 3. Em **Artifacts**, baixe **TVReporterSRT-ipa** (vem num .zip).
 
-No Ubuntu (troque `SEU_USUARIO` pelo seu usuário do Windows):
+No Ubuntu (o comando acha sozinho a sua pasta Downloads do Windows):
 
 ```bash
-cd /mnt/c/Users/SEU_USUARIO/Downloads
+cd "$(wslpath "$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')")/Downloads"
 unzip -o TVReporterSRT-ipa.zip
 ```
 
@@ -102,6 +105,8 @@ Na primeira vez, no iPhone:
   iTunes da Microsoft Store e siga
   [este passo a passo](https://github.com/xtool-org/xtool/issues/19#issuecomment-2898986718).
 - **Erro de FUSE ao rodar o xtool**: rode `sudo apt install -y libfuse2t64`.
+- **`Executable "zip" is not found`**: rode `sudo apt install -y zip`.
+- **`winget` não encontrado**: o comando foi digitado no Ubuntu; use uma janela de PowerShell (a linha começa com `PS C:\`).
 - **App parou de abrir depois de uma semana**: repita o passo 6.
 
 ## Para quem quiser compilar no próprio PC
