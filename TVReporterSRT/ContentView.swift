@@ -66,14 +66,14 @@ struct ContentView: View {
                 VStack {
                     Spacer()
                     HStack {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("ÁUDIO")
-                                .font(.system(size: 11, weight: .bold))
-                            AudioLevelMeter(level: model.audioLevel)
-                                .frame(height: 42)
+                        VStack(spacing: 4) {
+                            Text("ÁUDIO dBFS")
+                                .font(.system(size: 9, weight: .bold))
+                            BlackmagicAudioMeter(levels: model.meter, muted: model.settings.muted)
+                                .frame(width: 64, height: 140)
                         }
-                        .padding(12)
-                        .frame(width: 190)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
                         .background(Color.black.opacity(0.6))
                         Spacer()
                     }
@@ -225,32 +225,82 @@ private struct ReturnPanel: View {
 }
 
 /// VU meter de 14 barras, mesmas cores e proporções do Android.
-struct AudioLevelMeter: View {
-    let level: Float
-    private let bars = 14
+/// Medidor de áudio no estilo das câmeras Blackmagic: dois canais verticais em dBFS,
+/// escala de -60 a 0, verde/amarelo/vermelho, queda suave e marcador de pico.
+/// Mesmo desenho do app Android.
+struct BlackmagicAudioMeter: View {
+    let levels: MeterLevels
+    let muted: Bool
+
+    private let floor = AudioLevelTap.floorDb
+    private let marks: [Int] = [0, -6, -12, -18, -24, -36, -48]
 
     var body: some View {
-        GeometryReader { geo in
-            let spacing: CGFloat = 6
-            let barWidth = max((geo.size.width - spacing * CGFloat(bars - 1)) / CGFloat(bars), 1)
-            let active = min(max(Int((Float(bars) * level).rounded(.up)), 0), bars)
-            HStack(alignment: .bottom, spacing: spacing) {
-                ForEach(0..<bars, id: \.self) { index in
-                    let ratio = CGFloat(index + 1) / CGFloat(bars)
-                    RoundedRectangle(cornerRadius: 2.5)
-                        .fill(color(index: index, active: active))
-                        .frame(width: barWidth, height: geo.size.height * (0.25 + 0.75 * ratio))
-                }
+        Canvas { context, size in
+            let labelWidth: CGFloat = 22
+            let top: CGFloat = 6
+            let bottom = size.height - 14
+            let barWidth: CGFloat = 12
+            let gap: CGFloat = 6
+
+            func y(_ db: Float) -> CGFloat {
+                bottom - CGFloat((db - floor) / (0 - floor)) * (bottom - top)
             }
-            .frame(maxHeight: .infinity, alignment: .bottom)
+
+            for mark in marks {
+                let yy = y(Float(mark))
+                context.draw(
+                    Text("\(mark)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.8)),
+                    at: CGPoint(x: labelWidth - 3, y: yy),
+                    anchor: .trailing
+                )
+                context.fill(
+                    Path(CGRect(x: labelWidth, y: yy - 0.5, width: 2 * (barWidth + gap), height: 1)),
+                    with: .color(.white.opacity(0.27))
+                )
+            }
+
+            let channels = [(levels.left, levels.peakLeft), (levels.right, levels.peakRight)]
+            for (index, channel) in channels.enumerated() {
+                let left = labelWidth + gap + CGFloat(index) * (barWidth + gap)
+                context.fill(Path(CGRect(x: left, y: top, width: barWidth, height: bottom - top)), with: .color(.white.opacity(0.35)))
+
+                var db = floor
+                while db < channel.0 {
+                    let next = min(db + 1, channel.0)
+                    context.fill(
+                        Path(CGRect(x: left, y: y(next), width: barWidth, height: y(db) - y(next))),
+                        with: .color(color(for: db))
+                    )
+                    db = next
+                }
+
+                if channel.1 > floor + 1 {
+                    context.fill(
+                        Path(CGRect(x: left, y: y(channel.1) - 1.5, width: barWidth, height: 3)),
+                        with: .color(color(for: channel.1))
+                    )
+                }
+
+                context.draw(
+                    Text("\(index + 1)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.8)),
+                    at: CGPoint(x: left + barWidth / 2, y: size.height - 6)
+                )
+            }
+
+            if muted {
+                context.draw(
+                    Text("MUTE").font(.system(size: 11, weight: .heavy)).foregroundStyle(Color(red: 244 / 255, green: 67 / 255, blue: 54 / 255)),
+                    at: CGPoint(x: size.width / 2 + 10, y: (top + bottom) / 2)
+                )
+            }
         }
     }
 
-    private func color(index: Int, active: Int) -> Color {
-        if index >= active { return .white.opacity(55 / 255) }
-        if index < 9 { return Color(red: 76 / 255, green: 175 / 255, blue: 80 / 255) }
-        if index < 12 { return Color(red: 1, green: 193 / 255, blue: 7 / 255) }
-        return Color(red: 244 / 255, green: 67 / 255, blue: 54 / 255)
+    private func color(for db: Float) -> Color {
+        if db >= -6 { return Color(red: 244 / 255, green: 67 / 255, blue: 54 / 255) }
+        if db >= -18 { return Color(red: 1, green: 193 / 255, blue: 7 / 255) }
+        return Color(red: 76 / 255, green: 217 / 255, blue: 100 / 255)
     }
 }
 

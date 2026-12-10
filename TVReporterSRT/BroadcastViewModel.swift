@@ -37,7 +37,7 @@ final class BroadcastViewModel: ObservableObject {
 
     @Published private(set) var settings = StreamSettings.load()
     @Published private(set) var status: Status = .offline
-    @Published private(set) var audioLevel: Float = 0
+    @Published private(set) var meter = MeterLevels()
     @Published private(set) var returnState = "CONECTANDO"
     @Published private(set) var headphonesConnected = Devices.headphonesConnected
     @Published var toast: String?
@@ -60,8 +60,8 @@ final class BroadcastViewModel: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var isPrepared = false
     private var attachedCameraID: String?
-    private lazy var audioTap = AudioLevelTap { [weak self] level in
-        Task { @MainActor in self?.audioLevel = level }
+    private lazy var audioTap = AudioLevelTap { [weak self] left, right in
+        Task { @MainActor in self?.meter.update(left: left, right: right) }
     }
 
     init() {
@@ -101,7 +101,7 @@ final class BroadcastViewModel: ObservableObject {
         Devices.configureAudioSession()
         applyReturnAudio()
         do {
-            await mixer.setSessionPreset(.hd1920x1080)
+            await mixer.setSessionPreset(Self.preset(for: settings.resolution))
             try await attachCamera()
             try await mixer.attachAudio(AVCaptureDevice.default(for: .audio))
             Devices.applyMicrophone(id: settings.microphoneID)
@@ -113,6 +113,12 @@ final class BroadcastViewModel: ObservableObject {
             await mixer.startRunning()
             await mixer.addOutput(previewView)
             await mixer.addOutput(audioTap)
+
+            // A câmera mexe na rota de áudio ao iniciar; reconecta o retorno depois
+            // disso para ele não ficar sem som.
+            if settings.returnEnabled {
+                startReturnIfEnabled()
+            }
 
             isPrepared = true
             status = .offline
@@ -163,6 +169,10 @@ final class BroadcastViewModel: ObservableObject {
         Task { await mixer.setVideoOrientation(orientation) }
     }
 
+    private static func preset(for resolution: Int) -> AVCaptureSession.Preset {
+        resolution == 720 ? .hd1280x720 : .hd1920x1080
+    }
+
     // MARK: Configurações
 
     func saveSettings(_ newSettings: StreamSettings) {
@@ -179,7 +189,10 @@ final class BroadcastViewModel: ObservableObject {
                 Devices.applyMicrophone(id: newSettings.microphoneID)
                 applyReturnAudio()
                 await applyMute()
-                if newSettings.fps != old.fps {
+                if newSettings.resolution != old.resolution {
+                    await mixer.setSessionPreset(Self.preset(for: newSettings.resolution))
+                }
+                if newSettings.fps != old.fps || newSettings.resolution != old.resolution {
                     await applyFrameRate()
                 }
             } catch {
@@ -228,7 +241,7 @@ final class BroadcastViewModel: ObservableObject {
                 }
 
                 try await stream.setVideoSettings(VideoCodecSettings(
-                    videoSize: CGSize(width: StreamSettings.width, height: StreamSettings.height),
+                    videoSize: CGSize(width: settings.width, height: settings.height),
                     bitRate: settings.bitrateMbps * 1_000_000,
                     profileLevel: kVTProfileLevel_H264_High_AutoLevel as String,
                     maxKeyFrameIntervalDuration: 2,

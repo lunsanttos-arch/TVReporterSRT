@@ -11,6 +11,12 @@ struct SettingsView: View {
     @State private var cameras: [DeviceChoice] = []
     @State private var microphones: [DeviceChoice] = []
     @State private var errorMessage: String?
+    @State private var tab = Tab.basic
+
+    private enum Tab: String, CaseIterable {
+        case basic = "Básico"
+        case advanced = "Avançado"
+    }
 
     init(settings: StreamSettings) {
         _draft = State(initialValue: settings)
@@ -21,88 +27,18 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Conexão SRT") {
-                    TextField("Host / IP", text: $draft.host)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    TextField("Porta", text: $portText)
-                        .keyboardType(.numberPad)
-                    TextField("StreamID (opcional)", text: $draft.streamID)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("Senha SRT (opcional, 10 a 79 caracteres)", text: $draft.passphrase)
-                }
-
                 Section {
-                    Toggle("Ativar retorno para o repórter", isOn: $draft.returnEnabled)
-                    TextField("IP do retorno", text: $draft.returnHost)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    TextField("Porta", text: $returnPortText)
-                        .keyboardType(.numberPad)
-                    Picker("Saída do áudio", selection: $draft.returnAudioOutput) {
-                        ForEach(ReturnAudioOutput.allCases) { output in
-                            Text(output.label).tag(output)
-                        }
+                    Picker("Aba", selection: $tab) {
+                        ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
-                    VStack(alignment: .leading) {
-                        Text("Volume do retorno: \(draft.returnVolume)%")
-                        Slider(
-                            value: Binding(
-                                get: { Double(draft.returnVolume) },
-                                set: { draft.returnVolume = Int($0.rounded()) }
-                            ),
-                            in: 0...100,
-                            step: 5
-                        )
-                    }
-                } header: {
-                    Text("Retorno SRT")
-                } footer: {
-                    Text("O app conecta como SRT Caller. No vMix, configure a saída de retorno como Listener. Fone Bluetooth: o retorno sai nele e o microfone continua o do iPhone/lapela.")
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
                 }
 
-                Section("Câmera") {
-                    Picker("Câmera", selection: $draft.cameraID) {
-                        Text("Automática (traseira)").tag(String?.none)
-                        ForEach(cameras) { camera in
-                            Text(camera.label).tag(Optional(camera.id))
-                        }
-                    }
-                }
-
-                Section("Microfone / entrada de áudio") {
-                    Picker("Entrada", selection: $draft.microphoneID) {
-                        Text("Automático do iOS").tag(String?.none)
-                        ForEach(microphones) { mic in
-                            Text(mic.label).tag(Optional(mic.id))
-                        }
-                    }
-                    Button("Atualizar dispositivos") {
-                        refreshDevices()
-                        model.showToast("Dispositivos atualizados.")
-                    }
-                }
-
-                Section("Qualidade") {
-                    Picker("Bitrate", selection: $draft.bitrateMbps) {
-                        ForEach(StreamSettings.bitrateOptions, id: \.self) { Text("\($0) Mbps").tag($0) }
-                    }
-                    Picker("Latência SRT", selection: $draft.latencyMs) {
-                        ForEach(StreamSettings.latencyOptions, id: \.self) { Text("\($0) ms").tag($0) }
-                    }
-                    Picker("FPS", selection: $draft.fps) {
-                        ForEach(StreamSettings.fpsOptions, id: \.self) { Text("\($0) fps").tag($0) }
-                    }
-                    Toggle("Transmitir sem áudio (mute)", isOn: $draft.muted)
-                }
-
-                Section {
-                    Text("Vídeo 1080p (1920×1080), H.264 + AAC, SRT Caller → vMix Listener.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                if tab == .basic {
+                    basicSections
+                } else {
+                    advancedSections
                 }
             }
             .navigationTitle("Configurações")
@@ -124,6 +60,103 @@ struct SettingsView: View {
                 Text(errorMessage ?? "")
             }
             .onAppear(perform: refreshDevices)
+        }
+    }
+
+    @ViewBuilder
+    private var basicSections: some View {
+        Section("Conexão SRT") {
+            TextField("Host / IP", text: $draft.host)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            TextField("Porta", text: $portText)
+                .keyboardType(.numberPad)
+            Picker("Resolução", selection: $draft.resolution) {
+                Text("1080p (1920×1080)").tag(1080)
+                Text("720p (1280×720)").tag(720)
+            }
+        }
+
+        Section {
+            Toggle("Ativar retorno para o repórter", isOn: $draft.returnEnabled)
+            TextField("IP do retorno", text: $draft.returnHost)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            TextField("Porta", text: $returnPortText)
+                .keyboardType(.numberPad)
+            Picker("Saída do áudio", selection: $draft.returnAudioOutput) {
+                ForEach(ReturnAudioOutput.allCases) { output in
+                    Text(output.label).tag(output)
+                }
+            }
+            VStack(alignment: .leading) {
+                Text("Volume do retorno: \(draft.returnVolume)%")
+                Slider(
+                    value: Binding(
+                        get: { Double(draft.returnVolume) },
+                        set: { draft.returnVolume = Int($0.rounded()) }
+                    ),
+                    in: 0...100,
+                    step: 5
+                )
+            }
+        } header: {
+            Text("Retorno SRT")
+        } footer: {
+            Text("O app conecta como SRT Caller. No vMix, configure a saída de retorno como Listener. Fone Bluetooth: o retorno sai nele e o microfone continua o do iPhone/lapela.")
+        }
+
+        Section("Câmera") {
+            Picker("Câmera", selection: $draft.cameraID) {
+                Text("Automática (traseira)").tag(String?.none)
+                ForEach(cameras) { camera in
+                    Text(camera.label).tag(Optional(camera.id))
+                }
+            }
+        }
+
+        Section("Microfone / entrada de áudio") {
+            Picker("Entrada", selection: $draft.microphoneID) {
+                Text("Automático do iOS").tag(String?.none)
+                ForEach(microphones) { mic in
+                    Text(mic.label).tag(Optional(mic.id))
+                }
+            }
+            Button("Atualizar dispositivos") {
+                refreshDevices()
+                model.showToast("Dispositivos atualizados.")
+            }
+            Toggle("Transmitir sem áudio (mute)", isOn: $draft.muted)
+        }
+    }
+
+    @ViewBuilder
+    private var advancedSections: some View {
+        Section("Conexão SRT (avançado)") {
+            TextField("StreamID (opcional)", text: $draft.streamID)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("Senha SRT (opcional, 10 a 79 caracteres)", text: $draft.passphrase)
+        }
+
+        Section("Qualidade") {
+            Picker("Bitrate", selection: $draft.bitrateMbps) {
+                ForEach(StreamSettings.bitrateOptions, id: \.self) { Text("\($0) Mbps").tag($0) }
+            }
+            Picker("Latência SRT", selection: $draft.latencyMs) {
+                ForEach(StreamSettings.latencyOptions, id: \.self) { Text("\($0) ms").tag($0) }
+            }
+            Picker("FPS", selection: $draft.fps) {
+                ForEach(StreamSettings.fpsOptions, id: \.self) { Text("\($0) fps").tag($0) }
+            }
+        }
+
+        Section {
+            Text("Vídeo \(draft.resolution)p (\(draft.width)×\(draft.height)), H.264 + AAC, SRT Caller → vMix Listener.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 
