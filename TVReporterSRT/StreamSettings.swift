@@ -40,6 +40,7 @@ struct StreamSettings: Codable, Equatable {
     var latencyMs: Int = 200
 
     // Qualidade
+    var resolution: Int = 1080
     var bitrateMbps: Int = 4
     var fps: Int = 30
     var muted: Bool = false
@@ -55,8 +56,9 @@ struct StreamSettings: Codable, Equatable {
     var returnAudioOutput: ReturnAudioOutput = .headphonesOnly
     var returnVolume: Int = 100
 
-    static let width = 1920
-    static let height = 1080
+    static let resolutionOptions = [1080, 720]
+    var width: Int { resolution == 720 ? 1280 : 1920 }
+    var height: Int { resolution == 720 ? 720 : 1080 }
     static let bitrateOptions = [2, 3, 4, 6, 8]
     static let latencyOptions = [120, 200, 300, 500, 1000]
     static let fpsOptions = [30, 60]
@@ -73,6 +75,7 @@ struct StreamSettings: Codable, Equatable {
         streamID = try c.decodeIfPresent(String.self, forKey: .streamID) ?? d.streamID
         passphrase = try c.decodeIfPresent(String.self, forKey: .passphrase) ?? d.passphrase
         latencyMs = try c.decodeIfPresent(Int.self, forKey: .latencyMs) ?? d.latencyMs
+        resolution = try c.decodeIfPresent(Int.self, forKey: .resolution) ?? d.resolution
         bitrateMbps = try c.decodeIfPresent(Int.self, forKey: .bitrateMbps) ?? d.bitrateMbps
         fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? d.fps
         muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? d.muted
