@@ -65,13 +65,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var basicSections: some View {
-        Section("Conexão SRT") {
-            TextField("Host / IP", text: $draft.host)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-            TextField("Porta", text: $portText)
-                .keyboardType(.numberPad)
+        Section("Vídeo") {
             Picker("Resolução", selection: $draft.resolution) {
                 Text("1080p (1920×1080)").tag(1080)
                 Text("720p (1280×720)").tag(720)
@@ -80,12 +74,6 @@ struct SettingsView: View {
 
         Section {
             Toggle("Ativar retorno para o repórter", isOn: $draft.returnEnabled)
-            TextField("IP do retorno", text: $draft.returnHost)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-            TextField("Porta", text: $returnPortText)
-                .keyboardType(.numberPad)
             Picker("Saída do áudio", selection: $draft.returnAudioOutput) {
                 ForEach(ReturnAudioOutput.allCases) { output in
                     Text(output.label).tag(output)
@@ -105,7 +93,7 @@ struct SettingsView: View {
         } header: {
             Text("Retorno SRT")
         } footer: {
-            Text("O app conecta como SRT Caller. No vMix, configure a saída de retorno como Listener. Fone Bluetooth: o retorno sai nele e o microfone continua o do iPhone/lapela.")
+            Text("IP e porta do retorno ficam na aba Avançado. Fone Bluetooth: o retorno sai nele e o microfone continua o do iPhone/lapela.")
         }
 
         Section("Câmera") {
@@ -134,11 +122,30 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var advancedSections: some View {
-        Section("Conexão SRT (avançado)") {
+        Section("Transmissão SRT (vMix)") {
+            TextField("Host / IP", text: $draft.host)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            TextField("Porta", text: $portText)
+                .keyboardType(.numberPad)
             TextField("StreamID (opcional)", text: $draft.streamID)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             SecureField("Senha SRT (opcional, 10 a 79 caracteres)", text: $draft.passphrase)
+        }
+
+        Section {
+            TextField("IP do retorno", text: $draft.returnHost)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            TextField("Porta", text: $returnPortText)
+                .keyboardType(.numberPad)
+        } header: {
+            Text("Retorno SRT")
+        } footer: {
+            Text("O app conecta como SRT Caller. No vMix, configure a saída de retorno como Listener.")
         }
 
         Section("Qualidade") {
