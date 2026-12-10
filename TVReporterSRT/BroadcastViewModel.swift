@@ -12,6 +12,7 @@ final class BroadcastViewModel: ObservableObject {
         case offline
         case connecting
         case live
+        case reconnecting
         case error
         case noPermission
 
@@ -20,6 +21,7 @@ final class BroadcastViewModel: ObservableObject {
             case .offline: return "OFFLINE"
             case .connecting: return "CONECTANDO"
             case .live: return "AO VIVO"
+            case .reconnecting: return "RECONECTANDO"
             case .error: return "ERRO"
             case .noPermission: return "SEM PERMISSÃO"
             }
@@ -28,7 +30,7 @@ final class BroadcastViewModel: ObservableObject {
         var buttonColor: Color {
             switch self {
             case .live: return Color(red: 244 / 255, green: 67 / 255, blue: 54 / 255)
-            case .connecting: return Color(red: 1, green: 152 / 255, blue: 0)
+            case .connecting, .reconnecting: return Color(red: 1, green: 152 / 255, blue: 0)
             case .error, .noPermission: return Color(red: 183 / 255, green: 28 / 255, blue: 28 / 255)
             case .offline: return Color(red: 110 / 255, green: 35 / 255, blue: 35 / 255)
             }
@@ -41,6 +43,9 @@ final class BroadcastViewModel: ObservableObject {
     @Published private(set) var returnState = "CONECTANDO"
     @Published private(set) var headphonesConnected = Devices.headphonesConnected
     @Published var toast: String?
+    @Published private(set) var health: ConnectionHealth?
+    @Published private(set) var deviceWarning: DeviceWarning?
+    @Published private(set) var focusLocked = false
 
     let mixer = MediaMixer()
     let returnPlayer = ReturnSrtPlayer()
@@ -50,7 +55,8 @@ final class BroadcastViewModel: ObservableObject {
         return view
     }()
 
-    var isStreaming: Bool { status == .live }
+    /// No ar ou tentando voltar ao ar.
+    var isStreaming: Bool { status == .live || status == .reconnecting }
     var isBusy: Bool { status == .connecting }
 
     private var connection: SRTConnection?
@@ -60,6 +66,8 @@ final class BroadcastViewModel: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var isPrepared = false
     private var attachedCameraID: String?
+    private var zoomStart: CGFloat = 1
+    private var observers: [NSObjectProtocol] = []
     private lazy var audioTap = AudioLevelTap { [weak self] left, right in
         Task { @MainActor in self?.meter.update(left: left, right: right) }
     }
@@ -68,6 +76,7 @@ final class BroadcastViewModel: ObservableObject {
         returnPlayer.onStateChanged = { [weak self] state in
             self?.returnState = state
         }
+        setupDeviceWarnings()
     }
 
     // MARK: Preparação (permissões, câmera, microfone)
@@ -139,6 +148,7 @@ final class BroadcastViewModel: ObservableObject {
             unit.isVideoMirrored = mirrored
         }
         attachedCameraID = device.uniqueID
+        focusLocked = false
     }
 
     private func applyMute() async {
@@ -222,44 +232,11 @@ final class BroadcastViewModel: ObservableObject {
                 guard isPrepared else { return }
                 status = .connecting
             }
-
             let settings = self.settings
-            let connection = SRTConnection()
-            let stream = SRTStream(connection: connection)
-            self.connection = connection
-            self.stream = stream
-
             do {
-                try await connection.setSocketOption(SRTSocketOption(name: .latency, value: settings.latencyMs))
-                let streamID = settings.streamID.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !streamID.isEmpty {
-                    try await connection.setSocketOption(SRTSocketOption(name: .streamid, value: streamID))
-                }
-                if !settings.passphrase.isEmpty {
-                    try await connection.setSocketOption(SRTSocketOption(name: .passphrase, value: settings.passphrase))
-                    try await connection.setSocketOption(SRTSocketOption(name: .pbkeylen, value: 16))
-                }
-
-                try await stream.setVideoSettings(VideoCodecSettings(
-                    videoSize: CGSize(width: settings.width, height: settings.height),
-                    bitRate: settings.bitrateMbps * 1_000_000,
-                    profileLevel: kVTProfileLevel_H264_High_AutoLevel as String,
-                    maxKeyFrameIntervalDuration: 2,
-                    expectedFrameRate: Double(settings.fps)
-                ))
-                try await stream.setAudioSettings(AudioCodecSettings(bitRate: 128_000))
-                await stream.setExpectedMedias([.video, .audio])
-                await mixer.addOutput(stream)
-
-                guard let url = SRTAddress.callerURL(host: settings.host, port: settings.port) else {
-                    throw SRTAddress.Failure.invalidAddress
-                }
-                try await connection.connect(url)
-                guard await connection.connected else { throw SRTAddress.Failure.notConnected }
-                await stream.publish()
-
+                try await connectAndPublish(settings)
                 status = .live
-                watchConnection(connection)
+                monitorConnection(settings)
             } catch {
                 await cleanup()
                 status = .error
@@ -268,9 +245,48 @@ final class BroadcastViewModel: ObservableObject {
         }
     }
 
+    private func connectAndPublish(_ settings: StreamSettings) async throws {
+        let connection = SRTConnection()
+        let stream = SRTStream(connection: connection)
+        self.connection = connection
+        self.stream = stream
+
+        try await connection.setSocketOption(SRTSocketOption(name: .latency, value: settings.latencyMs))
+        let streamID = settings.streamID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !streamID.isEmpty {
+            try await connection.setSocketOption(SRTSocketOption(name: .streamid, value: streamID))
+        }
+        if !settings.passphrase.isEmpty {
+            try await connection.setSocketOption(SRTSocketOption(name: .passphrase, value: settings.passphrase))
+            try await connection.setSocketOption(SRTSocketOption(name: .pbkeylen, value: 16))
+        }
+
+        try await stream.setVideoSettings(VideoCodecSettings(
+            videoSize: CGSize(width: settings.width, height: settings.height),
+            bitRate: settings.bitrateMbps * 1_000_000,
+            profileLevel: kVTProfileLevel_H264_High_AutoLevel as String,
+            maxKeyFrameIntervalDuration: 2,
+            expectedFrameRate: Double(settings.fps)
+        ))
+        try await stream.setAudioSettings(AudioCodecSettings(bitRate: 128_000))
+        if settings.adaptiveBitrate {
+            await stream.setBitRateStrategy(AdaptiveBitRateStrategy(maximum: settings.bitrateMbps * 1_000_000))
+        }
+        await stream.setExpectedMedias([.video, .audio])
+        await mixer.addOutput(stream)
+
+        guard let url = SRTAddress.callerURL(host: settings.host, port: settings.port) else {
+            throw SRTAddress.Failure.invalidAddress
+        }
+        try await connection.connect(url)
+        guard await connection.connected else { throw SRTAddress.Failure.notConnected }
+        await stream.publish()
+    }
+
     func stopLive(finalStatus: Status = .offline) {
         healthTask?.cancel()
         healthTask = nil
+        health = nil
         status = .connecting
         Task {
             await cleanup()
@@ -278,18 +294,46 @@ final class BroadcastViewModel: ObservableObject {
         }
     }
 
-    /// Detecta queda da conexão SRT durante a live (antes ficava "NO AR" sem enviar nada).
-    private func watchConnection(_ connection: SRTConnection) {
+    /// Enquanto no ar: mede a conexão a cada segundo e, se cair, reconecta sozinho.
+    private func monitorConnection(_ settings: StreamSettings) {
         healthTask?.cancel()
         healthTask = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, isStreaming else { return }
-                if !(await connection.connected) {
-                    showToast("A conexão SRT caiu.")
-                    stopLive(finalStatus: .error)
+                guard !Task.isCancelled, status == .live, let connection else { return }
+                if await connection.connected {
+                    if let perf = await connection.performanceData {
+                        health = ConnectionHealth(perf)
+                    }
+                } else {
+                    await reconnect(settings)
+                }
+            }
+        }
+    }
+
+    /// A conexão caiu: tenta voltar a cada 2 s até conseguir ou o repórter encerrar.
+    private func reconnect(_ settings: StreamSettings) async {
+        status = .reconnecting
+        health = nil
+        showToast("Conexão SRT caiu. Reconectando...")
+        var attempt = 0
+        while !Task.isCancelled, status == .reconnecting {
+            attempt += 1
+            await cleanup()
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, status == .reconnecting else { return }
+            do {
+                try await connectAndPublish(settings)
+                guard !Task.isCancelled, status == .reconnecting else {
+                    await cleanup()
                     return
                 }
+                status = .live
+                showToast("Reconectado.")
+                return
+            } catch {
+                continue
             }
         }
     }
@@ -362,6 +406,103 @@ final class BroadcastViewModel: ObservableObject {
         startReturnIfEnabled()
     }
 
+    // MARK: Bateria e temperatura
+
+    /// O aviso só aparece com bateria baixa (sem carregar) ou o celular esquentando.
+    private func setupDeviceWarnings() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let names: [Notification.Name] = [
+            UIDevice.batteryLevelDidChangeNotification,
+            UIDevice.batteryStateDidChangeNotification,
+            ProcessInfo.thermalStateDidChangeNotification
+        ]
+        for name in names {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.updateDeviceWarning() }
+            })
+        }
+        updateDeviceWarning()
+    }
+
+    private func updateDeviceWarning() {
+        var parts: [String] = []
+        var critical = false
+        switch ProcessInfo.processInfo.thermalState {
+        case .critical:
+            parts.append("SUPERAQUECIDO")
+            critical = true
+        case .serious:
+            parts.append("CELULAR QUENTE")
+        default:
+            break
+        }
+        let device = UIDevice.current
+        let level = device.batteryLevel
+        let charging = device.batteryState == .charging || device.batteryState == .full
+        if level >= 0, level <= 0.2, !charging {
+            let percent = Int((level * 100).rounded())
+            parts.append("BATERIA \(percent)%")
+            if percent <= 10 { critical = true }
+        }
+        deviceWarning = parts.isEmpty ? nil : DeviceWarning(text: parts.joined(separator: " · "), critical: critical)
+    }
+
+    // MARK: Câmera: zoom e foco por gesto
+
+    private var currentCamera: AVCaptureDevice? {
+        attachedCameraID.flatMap { AVCaptureDevice(uniqueID: $0) }
+    }
+
+    func zoomChanged(_ magnification: CGFloat, began: Bool) {
+        guard let device = currentCamera else { return }
+        if began { zoomStart = device.videoZoomFactor }
+        let maxZoom = min(device.maxAvailableVideoZoomFactor, 10)
+        let factor = min(max(zoomStart * magnification, device.minAvailableVideoZoomFactor), maxZoom)
+        guard (try? device.lockForConfiguration()) != nil else { return }
+        device.videoZoomFactor = factor
+        device.unlockForConfiguration()
+    }
+
+    /// Toque: foca e mede a luz naquele ponto (e destrava se estava travado).
+    func focus(at point: CGPoint, in size: CGSize) {
+        guard let device = currentCamera else { return }
+        let poi = pointOfInterest(point, in: size, front: device.position == .front)
+        guard (try? device.lockForConfiguration()) != nil else { return }
+        if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = poi }
+        if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+        if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = poi }
+        if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+        device.unlockForConfiguration()
+        focusLocked = false
+    }
+
+    /// Toque longo: ajusta foco e exposição naquele ponto e trava.
+    func lockFocus(at point: CGPoint, in size: CGSize) {
+        guard let device = currentCamera else { return }
+        let poi = pointOfInterest(point, in: size, front: device.position == .front)
+        guard (try? device.lockForConfiguration()) != nil else { return }
+        if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = poi }
+        if device.isFocusModeSupported(.autoFocus) { device.focusMode = .autoFocus }
+        if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = poi }
+        if device.isExposureModeSupported(.autoExpose) { device.exposureMode = .autoExpose }
+        device.unlockForConfiguration()
+        focusLocked = true
+    }
+
+    /// Converte o ponto da tela para o sistema da câmera (paisagem, botão à direita).
+    private func pointOfInterest(_ point: CGPoint, in size: CGSize, front: Bool) -> CGPoint {
+        guard size.width > 0, size.height > 0 else { return CGPoint(x: 0.5, y: 0.5) }
+        var x = point.x / size.width
+        var y = point.y / size.height
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        if scene?.interfaceOrientation == .landscapeLeft {
+            x = 1 - x
+            y = 1 - y
+        }
+        if front { x = 1 - x }
+        return CGPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1))
+    }
+
     // MARK: Avisos
 
     func showToast(_ message: String) {
@@ -373,4 +514,37 @@ final class BroadcastViewModel: ObservableObject {
             toast = nil
         }
     }
+}
+
+/// Saúde da conexão mostrada numa linha pequena sob o status.
+struct ConnectionHealth: Equatable {
+    enum Level { case good, fair, bad }
+
+    let mbps: Double
+    let rttMs: Int
+    let lossPercent: Double
+
+    init(_ perf: SRTPerformanceData) {
+        mbps = perf.mbpsSendRate
+        rttMs = Int(perf.msRTT)
+        let sent = Double(max(perf.pktSent, 0))
+        lossPercent = sent > 0 ? Double(perf.pktSndLoss) * 100 / sent : 0
+    }
+
+    var level: Level {
+        if lossPercent >= 5 || rttMs > 600 { return .bad }
+        if lossPercent >= 1 || rttMs > 300 { return .fair }
+        return .good
+    }
+
+    var text: String {
+        var parts = [String(format: "%.1f Mbps", mbps), "\(rttMs) ms"]
+        if lossPercent >= 0.5 { parts.append(String(format: "perda %.0f%%", lossPercent)) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+struct DeviceWarning: Equatable {
+    let text: String
+    let critical: Bool
 }

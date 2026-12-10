@@ -44,6 +44,7 @@ struct StreamSettings: Codable, Equatable {
     var bitrateMbps: Int = 4
     var fps: Int = 30
     var muted: Bool = false
+    var adaptiveBitrate: Bool = true
 
     // Dispositivos (nil = automático)
     var cameraID: String?
@@ -79,6 +80,7 @@ struct StreamSettings: Codable, Equatable {
         bitrateMbps = try c.decodeIfPresent(Int.self, forKey: .bitrateMbps) ?? d.bitrateMbps
         fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? d.fps
         muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? d.muted
+        adaptiveBitrate = try c.decodeIfPresent(Bool.self, forKey: .adaptiveBitrate) ?? d.adaptiveBitrate
         cameraID = try c.decodeIfPresent(String.self, forKey: .cameraID)
         microphoneID = try c.decodeIfPresent(String.self, forKey: .microphoneID)
         returnEnabled = try c.decodeIfPresent(Bool.self, forKey: .returnEnabled) ?? d.returnEnabled
@@ -124,5 +126,44 @@ struct StreamSettings: Codable, Equatable {
         if let data = try? JSONEncoder().encode(self) {
             UserDefaults.standard.set(data, forKey: Self.storageKey)
         }
+    }
+}
+
+/// Perfis salvos: cópias nomeadas das configurações (igual ao app Android).
+enum ProfileStore {
+    private static let key = "profiles"
+    private static let activeKey = "activeProfile"
+
+    static var names: [String] {
+        all().keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    static var activeName: String? {
+        get { UserDefaults.standard.string(forKey: activeKey) }
+        set { UserDefaults.standard.set(newValue, forKey: activeKey) }
+    }
+
+    static func settings(named name: String) -> StreamSettings? {
+        guard let data = all()[name] else { return nil }
+        return try? JSONDecoder().decode(StreamSettings.self, from: data)
+    }
+
+    static func save(_ settings: StreamSettings, as name: String) {
+        guard let data = try? JSONEncoder().encode(settings) else { return }
+        var profiles = all()
+        profiles[name] = data
+        UserDefaults.standard.set(profiles, forKey: key)
+        activeName = name
+    }
+
+    static func delete(_ name: String) {
+        var profiles = all()
+        profiles[name] = nil
+        UserDefaults.standard.set(profiles, forKey: key)
+        if activeName == name { activeName = nil }
+    }
+
+    private static func all() -> [String: Data] {
+        UserDefaults.standard.dictionary(forKey: key) as? [String: Data] ?? [:]
     }
 }
