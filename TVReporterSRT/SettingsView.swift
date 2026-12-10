@@ -65,6 +65,29 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var basicSections: some View {
+        Section("Câmera") {
+            Picker("Câmera", selection: $draft.cameraID) {
+                Text("Automática (traseira)").tag(String?.none)
+                ForEach(cameras) { camera in
+                    Text(camera.label).tag(Optional(camera.id))
+                }
+            }
+        }
+
+        Section("Microfone / entrada de áudio") {
+            Picker("Entrada", selection: $draft.microphoneID) {
+                Text("Automático do iOS").tag(String?.none)
+                ForEach(microphones) { mic in
+                    Text(mic.label).tag(Optional(mic.id))
+                }
+            }
+            Button("Atualizar dispositivos") {
+                refreshDevices()
+                model.showToast("Dispositivos atualizados.")
+            }
+            Toggle("Transmitir sem áudio (mute)", isOn: $draft.muted)
+        }
+
         Section("Vídeo") {
             Picker("Resolução", selection: $draft.resolution) {
                 Text("1080p (1920×1080)").tag(1080)
@@ -96,28 +119,6 @@ struct SettingsView: View {
             Text("IP e porta do retorno ficam na aba Avançado. Fone Bluetooth: o retorno sai nele e o microfone continua o do iPhone/lapela.")
         }
 
-        Section("Câmera") {
-            Picker("Câmera", selection: $draft.cameraID) {
-                Text("Automática (traseira)").tag(String?.none)
-                ForEach(cameras) { camera in
-                    Text(camera.label).tag(Optional(camera.id))
-                }
-            }
-        }
-
-        Section("Microfone / entrada de áudio") {
-            Picker("Entrada", selection: $draft.microphoneID) {
-                Text("Automático do iOS").tag(String?.none)
-                ForEach(microphones) { mic in
-                    Text(mic.label).tag(Optional(mic.id))
-                }
-            }
-            Button("Atualizar dispositivos") {
-                refreshDevices()
-                model.showToast("Dispositivos atualizados.")
-            }
-            Toggle("Transmitir sem áudio (mute)", isOn: $draft.muted)
-        }
     }
 
     @ViewBuilder

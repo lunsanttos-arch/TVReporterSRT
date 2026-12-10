@@ -66,11 +66,11 @@ struct ContentView: View {
                 VStack {
                     Spacer()
                     HStack {
-                        VStack(spacing: 4) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text("ÁUDIO dBFS")
                                 .font(.system(size: 9, weight: .bold))
                             BlackmagicAudioMeter(levels: model.meter, muted: model.settings.muted)
-                                .frame(width: 64, height: 140)
+                                .frame(width: 210, height: 42)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
@@ -150,6 +150,8 @@ private struct ReturnPanel: View {
 
     @State private var position: CGPoint = CGPoint(x: 16, y: 16)
     @State private var dragStart: CGPoint?
+    @AppStorage("returnPanelX") private var savedX: Double = 16
+    @AppStorage("returnPanelY") private var savedY: Double = 16
 
     private let size = CGSize(width: 250, height: 160)
 
@@ -157,6 +159,7 @@ private struct ReturnPanel: View {
         ZStack(alignment: .top) {
             Color.black
             HKViewRepresentable(view: model.returnPlayer.view)
+                .allowsHitTesting(false)
 
             HStack {
                 Text("RETORNO")
@@ -178,26 +181,32 @@ private struct ReturnPanel: View {
             .padding(.horizontal, 10)
             .frame(height: 36)
             .background(Color.black.opacity(0.6))
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture()
-                    .onChanged { value in
-                        let start = dragStart ?? position
-                        if dragStart == nil { dragStart = start }
-                        position = clamp(CGPoint(
-                            x: start.x + value.translation.width,
-                            y: start.y + value.translation.height
-                        ))
-                    }
-                    .onEnded { _ in dragStart = nil }
-            )
         }
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        // Arrasta tocando em qualquer parte do retorno; a posição fica salva.
+        .gesture(
+            DragGesture()
+                .onChanged { value in
+                    let start = dragStart ?? position
+                    if dragStart == nil { dragStart = start }
+                    position = clamp(CGPoint(
+                        x: start.x + value.translation.width,
+                        y: start.y + value.translation.height
+                    ))
+                }
+                .onEnded { _ in
+                    dragStart = nil
+                    savedX = position.x
+                    savedY = position.y
+                }
+        )
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.33), lineWidth: 1))
         .shadow(radius: 10)
         .position(x: position.x + size.width / 2, y: position.y + size.height / 2)
         .onChange(of: containerSize) { _, _ in position = clamp(position) }
+        .onAppear { position = clamp(CGPoint(x: savedX, y: savedY)) }
     }
 
     private var noHeadphones: Bool {
@@ -225,7 +234,7 @@ private struct ReturnPanel: View {
 }
 
 /// VU meter de 14 barras, mesmas cores e proporções do Android.
-/// Medidor de áudio no estilo das câmeras Blackmagic: dois canais verticais em dBFS,
+/// Medidor de áudio no estilo das câmeras Blackmagic: dois canais horizontais em dBFS,
 /// escala de -60 a 0, verde/amarelo/vermelho, queda suave e marcador de pico.
 /// Mesmo desenho do app Android.
 struct BlackmagicAudioMeter: View {
@@ -237,39 +246,43 @@ struct BlackmagicAudioMeter: View {
 
     var body: some View {
         Canvas { context, size in
-            let labelWidth: CGFloat = 22
-            let top: CGFloat = 6
-            let bottom = size.height - 14
-            let barWidth: CGFloat = 12
-            let gap: CGFloat = 6
+            let left: CGFloat = 12
+            let right = size.width - 6
+            let scaleHeight: CGFloat = 12
+            let barHeight: CGFloat = 9
+            let gap: CGFloat = 5
 
-            func y(_ db: Float) -> CGFloat {
-                bottom - CGFloat((db - floor) / (0 - floor)) * (bottom - top)
+            func x(_ db: Float) -> CGFloat {
+                left + CGFloat((db - floor) / (0 - floor)) * (right - left)
             }
 
+            // Escala em cima
             for mark in marks {
-                let yy = y(Float(mark))
+                let xx = x(Float(mark))
                 context.draw(
                     Text("\(mark)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.8)),
-                    at: CGPoint(x: labelWidth - 3, y: yy),
-                    anchor: .trailing
+                    at: CGPoint(x: xx, y: 5)
                 )
                 context.fill(
-                    Path(CGRect(x: labelWidth, y: yy - 0.5, width: 2 * (barWidth + gap), height: 1)),
+                    Path(CGRect(x: xx - 0.5, y: scaleHeight, width: 1, height: 2 * (barHeight + gap))),
                     with: .color(.white.opacity(0.27))
                 )
             }
 
             let channels = [(levels.left, levels.peakLeft), (levels.right, levels.peakRight)]
             for (index, channel) in channels.enumerated() {
-                let left = labelWidth + gap + CGFloat(index) * (barWidth + gap)
-                context.fill(Path(CGRect(x: left, y: top, width: barWidth, height: bottom - top)), with: .color(.white.opacity(0.35)))
+                let top = scaleHeight + gap / 2 + CGFloat(index) * (barHeight + gap)
+                context.draw(
+                    Text("\(index + 1)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.8)),
+                    at: CGPoint(x: 4, y: top + barHeight / 2)
+                )
+                context.fill(Path(CGRect(x: left, y: top, width: right - left, height: barHeight)), with: .color(.white.opacity(0.35)))
 
                 var db = floor
                 while db < channel.0 {
                     let next = min(db + 1, channel.0)
                     context.fill(
-                        Path(CGRect(x: left, y: y(next), width: barWidth, height: y(db) - y(next))),
+                        Path(CGRect(x: x(db), y: top, width: x(next) - x(db), height: barHeight)),
                         with: .color(color(for: db))
                     )
                     db = next
@@ -277,21 +290,16 @@ struct BlackmagicAudioMeter: View {
 
                 if channel.1 > floor + 1 {
                     context.fill(
-                        Path(CGRect(x: left, y: y(channel.1) - 1.5, width: barWidth, height: 3)),
+                        Path(CGRect(x: x(channel.1) - 1.5, y: top, width: 3, height: barHeight)),
                         with: .color(color(for: channel.1))
                     )
                 }
-
-                context.draw(
-                    Text("\(index + 1)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.8)),
-                    at: CGPoint(x: left + barWidth / 2, y: size.height - 6)
-                )
             }
 
             if muted {
                 context.draw(
-                    Text("MUTE").font(.system(size: 11, weight: .heavy)).foregroundStyle(Color(red: 244 / 255, green: 67 / 255, blue: 54 / 255)),
-                    at: CGPoint(x: size.width / 2 + 10, y: (top + bottom) / 2)
+                    Text("MUTE").font(.system(size: 12, weight: .heavy)).foregroundStyle(Color(red: 244 / 255, green: 67 / 255, blue: 54 / 255)),
+                    at: CGPoint(x: (left + right) / 2, y: scaleHeight + barHeight + gap)
                 )
             }
         }
