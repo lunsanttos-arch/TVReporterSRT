@@ -12,6 +12,11 @@ struct SettingsView: View {
     @State private var microphones: [DeviceChoice] = []
     @State private var errorMessage: String?
     @State private var tab = Tab.basic
+    @State private var profileNames = ProfileStore.names
+    @State private var selectedProfile = ProfileStore.activeName ?? ""
+    @State private var askingProfileName = false
+    @State private var newProfileName = ""
+    @State private var confirmingDelete = false
 
     private enum Tab: String, CaseIterable {
         case basic = "Básico"
@@ -60,11 +65,44 @@ struct SettingsView: View {
                 Text(errorMessage ?? "")
             }
             .onAppear(perform: refreshDevices)
+            .alert("Nome do perfil", isPresented: $askingProfileName) {
+                TextField("Ex.: Rua 4G, Estúdio, Evento", text: $newProfileName)
+                Button("Cancelar", role: .cancel) {}
+                Button("Salvar") { saveProfile() }
+            } message: {
+                Text("Salva as configurações desta tela com esse nome.")
+            }
+            .confirmationDialog("Excluir o perfil \"\(selectedProfile)\"?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                Button("Excluir", role: .destructive) {
+                    ProfileStore.delete(selectedProfile)
+                    profileNames = ProfileStore.names
+                    selectedProfile = ""
+                }
+            }
         }
     }
 
     @ViewBuilder
     private var basicSections: some View {
+        Section("Perfil") {
+            Picker("Perfil", selection: $selectedProfile) {
+                Text("Nenhum").tag("")
+                ForEach(profileNames, id: \.self) { Text($0).tag($0) }
+            }
+            .onChange(of: selectedProfile) { _, name in
+                loadProfile(name)
+            }
+            Button("Salvar como perfil…") {
+                newProfileName = selectedProfile
+                askingProfileName = true
+            }
+            if !selectedProfile.isEmpty {
+                Button("Excluir perfil", role: .destructive) {
+                    confirmingDelete = true
+                }
+            }
+        }
+
         Section("Câmera") {
             Picker("Câmera", selection: $draft.cameraID) {
                 Text("Automática (traseira)").tag(String?.none)
@@ -149,7 +187,7 @@ struct SettingsView: View {
             Text("O app conecta como SRT Caller. No vMix, configure a saída de retorno como Listener.")
         }
 
-        Section("Qualidade") {
+        Section {
             Picker("Bitrate", selection: $draft.bitrateMbps) {
                 ForEach(StreamSettings.bitrateOptions, id: \.self) { Text("\($0) Mbps").tag($0) }
             }
@@ -159,6 +197,11 @@ struct SettingsView: View {
             Picker("FPS", selection: $draft.fps) {
                 ForEach(StreamSettings.fpsOptions, id: \.self) { Text("\($0) fps").tag($0) }
             }
+            Toggle("Bitrate adaptativo", isOn: $draft.adaptiveBitrate)
+        } header: {
+            Text("Qualidade")
+        } footer: {
+            Text("Bitrate adaptativo baixa a qualidade sozinho quando a rede piora e volta quando melhora.")
         }
 
         Section {
@@ -179,7 +222,8 @@ struct SettingsView: View {
         }
     }
 
-    private func save() {
+    /// Monta as configurações a partir da tela (nil se algo estiver inválido).
+    private func validatedDraft() -> StreamSettings? {
         var result = draft
         result.host = result.host.trimmingCharacters(in: .whitespacesAndNewlines)
         result.returnHost = result.returnHost.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -192,9 +236,37 @@ struct SettingsView: View {
 
         if let message = result.validationError {
             errorMessage = message
-            return
+            return nil
         }
+        return result
+    }
+
+    private func save() {
+        guard let result = validatedDraft() else { return }
         model.saveSettings(result)
         dismiss()
+    }
+
+    private func saveProfile() {
+        let name = newProfileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            errorMessage = "Digite um nome para o perfil."
+            return
+        }
+        guard let result = validatedDraft() else { return }
+        ProfileStore.save(result, as: name)
+        profileNames = ProfileStore.names
+        selectedProfile = name
+        model.showToast("Perfil \"\(name)\" salvo.")
+    }
+
+    /// Carrega o perfil na tela (vale ao tocar em Salvar).
+    private func loadProfile(_ name: String) {
+        guard !name.isEmpty, let profile = ProfileStore.settings(named: name) else { return }
+        ProfileStore.activeName = name
+        draft = profile
+        portText = String(profile.port)
+        returnPortText = String(profile.returnPort)
+        refreshDevices()
     }
 }

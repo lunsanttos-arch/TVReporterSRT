@@ -8,6 +8,10 @@ struct ContentView: View {
     @EnvironmentObject private var model: BroadcastViewModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var showingSettings = false
+    @State private var isZooming = false
+    @State private var lastTouch: CGPoint = .zero
+    @State private var focusMark: CGPoint?
+    @State private var focusMarkTask: Task<Void, Never>?
 
     var body: some View {
         GeometryReader { geo in
@@ -16,6 +20,59 @@ struct ContentView: View {
 
                 HKViewRepresentable(view: model.previewView)
                     .ignoresSafeArea()
+                    .allowsHitTesting(false)
+
+                // Gestos na imagem: pinça = zoom, toque = foco, toque longo = trava foco/exposição
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(
+                        MagnifyGesture()
+                            .onChanged { value in
+                                model.zoomChanged(value.magnification, began: !isZooming)
+                                isZooming = true
+                            }
+                            .onEnded { _ in isZooming = false }
+                    )
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in lastTouch = value.location }
+                    )
+                    .simultaneousGesture(
+                        SpatialTapGesture()
+                            .onEnded { value in
+                                model.focus(at: value.location, in: geo.size)
+                                showFocusMark(at: value.location)
+                            }
+                    )
+                    .simultaneousGesture(
+                        LongPressGesture(minimumDuration: 0.6)
+                            .onEnded { _ in
+                                model.lockFocus(at: lastTouch, in: geo.size)
+                                showFocusMark(at: lastTouch)
+                            }
+                    )
+
+                if let mark = focusMark {
+                    Rectangle()
+                        .stroke(Color.yellow, lineWidth: 1.5)
+                        .frame(width: 64, height: 64)
+                        .position(mark)
+                        .allowsHitTesting(false)
+                }
+
+                if model.focusLocked {
+                    VStack {
+                        Text("AE/AF TRAVADO")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.yellow.opacity(0.85))
+                            .padding(.top, 18)
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
+                }
 
                 // Botão de live + status (centro da direita)
                 HStack {
@@ -36,6 +93,31 @@ struct ContentView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(Color.black.opacity(0.6))
+
+                        // Saúde da conexão: só no ar, numa linha pequena
+                        if let health = model.health, model.status == .live {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(healthColor(health.level))
+                                    .frame(width: 6, height: 6)
+                                Text(health.text)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.white.opacity(0.87))
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.black.opacity(0.4))
+                        }
+
+                        // Bateria/temperatura: só quando há problema
+                        if let warning = model.deviceWarning {
+                            Text(warning.text)
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(warning.critical ? Color(red: 239 / 255, green: 83 / 255, blue: 80 / 255) : Color(red: 1, green: 204 / 255, blue: 128 / 255))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.black.opacity(0.6))
+                        }
                     }
                     .padding(.trailing, 18)
                 }
@@ -139,6 +221,24 @@ struct ContentView: View {
         .sheet(isPresented: $showingSettings) {
             SettingsView(settings: model.settings)
                 .environmentObject(model)
+        }
+    }
+
+    private func healthColor(_ level: ConnectionHealth.Level) -> Color {
+        switch level {
+        case .good: return Color(red: 76 / 255, green: 217 / 255, blue: 100 / 255)
+        case .fair: return Color(red: 1, green: 193 / 255, blue: 7 / 255)
+        case .bad: return Color(red: 244 / 255, green: 67 / 255, blue: 54 / 255)
+        }
+    }
+
+    private func showFocusMark(at point: CGPoint) {
+        focusMark = point
+        focusMarkTask?.cancel()
+        focusMarkTask = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            focusMark = nil
         }
     }
 }
