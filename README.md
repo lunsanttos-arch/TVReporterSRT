@@ -1,7 +1,11 @@
 # TVReporterSRT
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Protótipo de aplicativo iPhone para contribuição de vídeo ao vivo via SRT,
 pensado para ligação direta com vMix.
+
+> **English summary:** iPhone app for live video contribution over SRT (H.264/AAC, 1080p) straight into vMix, with camera and audio input selection, bitrate control, mute and an SRT return feed. Builds on GitHub Actions and installs without a Mac.
 
 ## Ambiente principal
 
@@ -61,3 +65,19 @@ Depois disso:
 4. adicionar reconexão;
 5. adicionar estatísticas de rede;
 6. preparar TestFlight.
+
+## Santtos broadcast suite
+
+Open-source tools for small TV stations, maintained by
+[@lunsanttos-arch](https://github.com/lunsanttos-arch):
+
+- [SanTTos Playout](https://github.com/lunsanttos-arch/santtostv-playout): TV playout and automation (Windows)
+- [Santtos Intercom](https://github.com/lunsanttos-arch/Santtos-Intercom): production intercom (browser, Windows, Android, iPhone)
+- [TVReporterSRT](https://github.com/lunsanttos-arch/TVReporterSRT) and [TVReporterSRT-Android](https://github.com/lunsanttos-arch/TVReporterSRT-Android): live SRT contribution from phones
+- [Santtos Virtual Cable](https://github.com/lunsanttos-arch/Santtos-Virtual-Cable): low-latency virtual audio cable (Windows)
+- [SanttosSignage](https://github.com/lunsanttos-arch/SanttosSignage): digital signage player (Android TV)
+
+## License / Licenca
+
+Source code released under the [MIT License](LICENSE). Third-party components
+keep their own licenses: [HaishinKit.swift](https://github.com/HaishinKit/HaishinKit.swift) (BSD-3-Clause).
